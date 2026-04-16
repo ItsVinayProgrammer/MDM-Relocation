@@ -1,7 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
 import { marked } from "marked";
-import { db } from "./firebaseConfig";
-import { collection, addDoc } from "firebase/firestore";
+import { db, ensureAnonymousAuth } from "./firebaseConfig";
+import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import { FirebaseError } from "firebase/app";
 
 document.addEventListener('DOMContentLoaded', () => {
 
@@ -432,11 +433,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 const formData = new FormData(form);
                 const data = Object.fromEntries(formData.entries());
                 try {
+                    const user = await ensureAnonymousAuth();
+                    const writeTimestamp = serverTimestamp();
+
                     // Save form data to Firestore (collection name: 'submissions')
                     await addDoc(collection(db, 'submissions'), {
-                        ...data,
-                        submittedAt: new Date().toISOString(),
-                        formId: form.id || null
+                        payload: data,
+                        uid: user.uid,
+                        submittedByUid: user.uid,
+                        submittedAt: writeTimestamp,
+                        createdAt: writeTimestamp,
+                        created_at: writeTimestamp,
+                        submissionDate: writeTimestamp,
+                        submissionTimestamp: writeTimestamp,
+                        formId: form.id || null,
+                        source: 'website-form'
                     });
                     showUniversalSuccess(form.id || '');
                     form.reset();
@@ -446,6 +457,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 } catch (error) {
                     console.error('Error saving to Firestore:', error);
+
+                    if (error instanceof FirebaseError) {
+                        if (error.code === 'permission-denied') {
+                            showToast('Submission blocked by Firestore security rules. Please contact support.', 'error');
+                            return;
+                        }
+
+                        if (error.code === 'auth/operation-not-allowed') {
+                            showToast('Anonymous sign-in is disabled in Firebase Auth. Please contact support.', 'error');
+                            return;
+                        }
+                    }
+
                     showToast('Submission failed. Please try again.', 'error');
                 }
             });
